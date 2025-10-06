@@ -1,0 +1,54 @@
+# Stage 1: Early Development Configuration
+
+stage: 1
+description: "Basic language and conversational competence"
+
+# Data generation parameters
+data_generation:
+  # Number of training examples (PoC: small, Production: large)
+  num_conversations: 100  # Production: 5000
+  num_stories: 10         # Production: 100
+
+  # Conversation types
+  conversation_types:
+    - greeting
+    - simple_qa
+    - feelings_discussion
+    - curiosity_exploration
+    - basic_reasoning
+
+  # Story sources
+  story_sources:
+    - aesops_fables
+    - simple_moral_tales
+
+  # Trainer personality
+  trainer_personality:
+    tone: "patient and encouraging"
+    style: "Socratic method for learning"
+    focus: "Building confidence and curiosity"
+
+# Model parameters
+model:
+  architecture: "gpt2"  # Using GPT-2 architecture as base
+  size: "small"         # 124M parameters for PoC
+  max_length: 512
+  vocab_size: 50257
+
+# Training parameters
+training:
+  batch_size: 8
+  learning_rate: 5e-5
+  num_epochs: 3
+  warmup_steps: 100
+  save_steps: 500
+  eval_steps: 250
+
+# Golden Rule integration
+golden_rule:
+  enabled: true
+  frequency: 0.1  # 10% of training examples include Golden Rule reference
+  contexts:
+    - moral_dilemmas
+    - story_comprehension
+    - interaction_patterns

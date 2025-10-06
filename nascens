@@ -1,0 +1,152 @@
+#!/bin/bash
+#
+# Nascens - Unified command-line tool
+#
+# Single command to access all Nascens functionality
+#
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+# Activate virtual environment if it exists
+if [ -d "venv" ]; then
+    source venv/bin/activate
+fi
+
+# Show help
+show_help() {
+    cat << EOF
+Nascens Training System - Unified CLI
+
+Usage: ./nascens <command> [options]
+
+Commands:
+  train              Run complete training pipeline
+  generate           Generate training data only
+  chat               Chat with Nascens via sponsor interface
+  test               Run test suite
+
+  texts              Manage text library
+  info               Show system information
+  help               Show this help message
+
+Training Commands:
+  ./nascens train --preset quick        Quick test (10 conv, 3 stories, no training)
+  ./nascens train --preset dev          Development (100 conv, 20 stories, train)
+  ./nascens train --preset production   Production (1000 conv, 100 stories, train)
+
+  ./nascens train --conversations N --stories M    Custom data generation
+  ./nascens train --skip-training                  Generate data only
+
+Generate Commands:
+  ./nascens generate --conversations N --stories M
+  ./nascens generate --preset quick
+
+Text Library Commands:
+  ./nascens texts init                  Initialize text library
+  ./nascens texts scan                  List all texts
+  ./nascens texts add --title "..." --file path.txt
+
+Chat Command:
+  ./nascens chat                        Chat with base model
+  ./nascens chat --model path/to/model  Chat with trained model
+
+Test Commands:
+  ./nascens test                        Run all tests
+  ./nascens test --quick                Run quick tests only
+
+Info Commands:
+  ./nascens info                        Show system status
+  ./nascens info --models               List trained models
+
+Examples:
+  # Quick test of data generation
+  ./nascens train --preset quick
+
+  # Full development cycle
+  ./nascens train --preset dev
+
+  # Generate data with custom counts
+  ./nascens generate --conversations 50 --stories 10
+
+  # Add a text to library
+  ./nascens texts add --title "My Essay" --file essay.txt --category ethics
+
+  # Chat with latest model
+  ./nascens chat --model \$(ls -td models/stage1/nascens_*/ | head -1)/final
+
+For detailed documentation, see README.md
+
+EOF
+}
+
+# Main command router
+case "${1:-help}" in
+    train)
+        shift
+        python -m src.orchestrator.pipeline "$@"
+        ;;
+
+    generate)
+        shift
+        python -m src.orchestrator.pipeline --skip-training "$@"
+        ;;
+
+    chat)
+        shift
+        python -m src.sponsor_interface.cli "$@"
+        ;;
+
+    test)
+        shift
+        if [ "$1" == "--quick" ]; then
+            pytest tests/test_poc.py -v -k "not data_generation"
+        else
+            pytest tests/test_poc.py -v "$@"
+        fi
+        ;;
+
+    texts)
+        shift
+        python -m src.data_generation.text_library "$@"
+        ;;
+
+    info)
+        shift
+        if [ "$1" == "--models" ]; then
+            echo "Trained Models:"
+            echo ""
+            ls -lhd models/stage*/nascens_*/ 2>/dev/null || echo "  No trained models found"
+        else
+            echo "=== Nascens System Information ==="
+            echo ""
+            echo "Python: $(python --version 2>&1)"
+            echo "Virtual Environment: ${VIRTUAL_ENV:-Not activated}"
+            echo ""
+            echo "OpenAI API Key: ${OPENAI_API_KEY:+Set (${#OPENAI_API_KEY} chars)}${OPENAI_API_KEY:-Not set}"
+            echo ""
+            echo "Training Data:"
+            [ -f data/stage1/training_data.jsonl ] && echo "  Stage 1: $(wc -l < data/stage1/training_data.jsonl) examples" || echo "  Stage 1: Not generated"
+            echo ""
+            echo "Text Library:"
+            text_count=$(find data/texts -name "*.txt" 2>/dev/null | wc -l)
+            echo "  Texts: $text_count"
+            echo ""
+            echo "Models:"
+            model_count=$(find models -name "pytorch_model.bin" -o -name "model.safetensors" 2>/dev/null | wc -l)
+            echo "  Trained models: $model_count"
+        fi
+        ;;
+
+    help|--help|-h)
+        show_help
+        ;;
+
+    *)
+        echo "Unknown command: $1"
+        echo "Run './nascens help' for usage information"
+        exit 1
+        ;;
+esac
