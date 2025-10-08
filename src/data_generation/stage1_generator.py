@@ -358,6 +358,8 @@ Return JSON with this structure:
         Returns:
             Path to exported file
         """
+        skipped_count = 0
+
         if output_format == "jsonl":
             output_file = self.output_dir / "training_data.jsonl"
 
@@ -367,10 +369,12 @@ Return JSON with this structure:
                     if isinstance(example, dict):
                         # Already in correct format
                         training_record = example
+                        messages = example.get("messages", [])
                     else:
                         # Convert TrainingExample to dict
+                        messages = example.messages
                         training_record = {
-                            "messages": example.messages,
+                            "messages": messages,
                             "metadata": {
                                 "stage": example.stage,
                                 "type": example.type,
@@ -378,6 +382,17 @@ Return JSON with this structure:
                                 **(example.metadata or {})
                             }
                         }
+
+                    # Validate: skip empty or blank messages
+                    if not messages or len(messages) == 0:
+                        skipped_count += 1
+                        continue
+
+                    # Validate: skip if all messages have empty content
+                    if all(not msg.get("content", "").strip() for msg in messages):
+                        skipped_count += 1
+                        continue
+
                     f.write(json.dumps(training_record) + '\n')
         else:
             output_file = self.output_dir / "training_data.json"
@@ -387,20 +402,38 @@ Return JSON with this structure:
                 for ex in self.examples:
                     # Handle both TrainingExample objects and raw dicts
                     if isinstance(ex, dict):
-                        formatted_examples.append(ex)
+                        messages = ex.get("messages", [])
+                        record = ex
                     else:
-                        formatted_examples.append({
-                            "messages": ex.messages,
+                        messages = ex.messages
+                        record = {
+                            "messages": messages,
                             "metadata": {
                                 "stage": ex.stage,
                                 "type": ex.type,
                                 "golden_rule_moment": ex.golden_rule_moment,
                                 **(ex.metadata or {})
                             }
-                        })
+                        }
+
+                    # Validate: skip empty or blank messages
+                    if not messages or len(messages) == 0:
+                        skipped_count += 1
+                        continue
+
+                    # Validate: skip if all messages have empty content
+                    if all(not msg.get("content", "").strip() for msg in messages):
+                        skipped_count += 1
+                        continue
+
+                    formatted_examples.append(record)
+
                 json.dump(formatted_examples, f, indent=2)
 
-        print(f"✓ Exported {len(self.examples)} examples to {output_file}")
+        valid_count = len(self.examples) - skipped_count
+        print(f"✓ Exported {valid_count} examples to {output_file}")
+        if skipped_count > 0:
+            print(f"  ⚠ Skipped {skipped_count} blank/empty examples")
         return output_file
 
     def get_statistics(self) -> Dict:
