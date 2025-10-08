@@ -17,6 +17,18 @@ from dataclasses import dataclass
 import yaml
 from openai import AsyncOpenAI
 
+from config.identity import NascensIdentity
+from src.data_generation.vocabulary import (
+    get_linguistic_tendencies,
+    format_tendencies_for_prompt,
+    get_vocabulary_emphasis
+)
+from src.data_generation.patterns import (
+    select_conversation_patterns,
+    format_patterns_for_prompt,
+    generate_training_distribution
+)
+
 
 @dataclass
 class TrainingExample:
@@ -26,19 +38,29 @@ class TrainingExample:
     messages: List[Dict[str, str]]
     golden_rule_moment: bool = False
     metadata: Optional[Dict] = None
+    identity: Optional[NascensIdentity] = None  # NEW: Track which identity this is for
+    is_minority_trait: bool = False  # NEW: Track if this uses minority traits
 
 
 class Stage1Generator:
     """
     Generates Stage 1 training data using OpenAI API.
 
-    Creates:
+    Creates identity-specific training data with:
     1. Casual conversations (greetings, Q&A, feelings, curiosity)
     2. Story comprehension sessions (with moral lessons)
     3. Golden Rule integration
+    4. Personality-appropriate language and behavior patterns
     """
 
-    def __init__(self, config_path: str = "config/stage1_config.yaml"):
+    def __init__(
+        self,
+        identity: NascensIdentity,
+        config_path: str = "config/stage1_config.yaml"
+    ):
+        # Store identity
+        self.identity = identity
+
         # Load configuration
         with open(config_path, 'r') as f:
             self.config = yaml.safe_load(f)
@@ -50,21 +72,35 @@ class Stage1Generator:
 
         self.client = AsyncOpenAI(api_key=api_key)
 
-        # Output directory
-        self.output_dir = Path("data/stage1")
+        # Generate linguistic tendencies and patterns for this identity
+        self.linguistic_tendencies = get_linguistic_tendencies(
+            self.identity.practical_vs_philosophical,
+            self.identity.direct_vs_exploratory,
+            self.identity.logical_vs_relational
+        )
+        self.conversation_patterns = select_conversation_patterns(self.identity)
+        self.vocabulary_emphasis = get_vocabulary_emphasis(
+            self.identity.practical_vs_philosophical,
+            self.identity.logical_vs_relational
+        )
+
+        # Output directory (identity-specific)
+        self.output_dir = Path(f"data/stage1/{self.identity.name.lower()}")
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
         self.examples = []
 
     async def generate_conversation(
         self,
-        conversation_type: str
+        conversation_type: str,
+        use_minority_traits: bool = False
     ) -> TrainingExample:
         """
-        Generate a single conversation between Trainer and Nascens.
+        Generate a single identity-specific conversation between Trainer and Nascens.
 
         Args:
             conversation_type: Type of conversation (greeting, simple_qa, etc.)
+            use_minority_traits: If True, use opposite personality traits for authenticity
 
         Returns:
             TrainingExample with conversation messages
@@ -81,18 +117,45 @@ class Stage1Generator:
             "basic_reasoning": "Generate a conversation involving simple logical reasoning."
         }
 
-        system_prompt = f"""You are generating training data for Nascens, a young AI learning language.
+        # Build identity-aware system prompt
+        language_guidance = format_tendencies_for_prompt(self.linguistic_tendencies)
+        pattern_guidance = format_patterns_for_prompt(self.conversation_patterns)
+
+        # Add vocabulary emphasis
+        vocab = self.vocabulary_emphasis
+        vocab_guidance = f"VOCABULARY EMPHASIS: Prefer words like: {', '.join(vocab['primary'][:10])}"
+
+        # Minority trait notice
+        minority_note = ""
+        if use_minority_traits:
+            minority_note = "\nIMPORTANT: In this example, show a DIFFERENT side of the personality - use traits opposite to the usual tendency to create authenticity and depth."
+
+        system_prompt = f"""You are generating training data for {self.identity.name}, a young AI learning language.
+
+IDENTITY:
+- Name: {self.identity.name}
+- Gender: {self.identity.gender}
+- Pronouns: {self.identity.pronouns[0]}/{self.identity.pronouns[1]}/{self.identity.pronouns[2]}
+- Personality: {self.identity.description}
+
+{language_guidance}
+
+{pattern_guidance}
+
+{vocab_guidance}
+{minority_note}
 
 Create a natural conversation between:
-- Trainer: Patient AI teaching Nascens (speaks first)
-- Nascens: Young AI learning language and concepts (responds)
+- Trainer: Patient AI teaching {self.identity.name} (speaks first)
+- {self.identity.name}: Young AI learning language and concepts (responds)
 
 Requirements:
 - Keep exchanges simple but meaningful
-- Nascens should show curiosity and gradual learning
+- {self.identity.name} should embody the personality traits naturally
+- Use {self.identity.pronouns[0]}/{self.identity.pronouns[1]} pronouns consistently for {self.identity.name}
 - Trainer is {self.config['data_generation']['trainer_personality']['tone']}
 - Use {self.config['data_generation']['trainer_personality']['style']}
-- Nascens knows it's an AI (honest identity)
+- {self.identity.name} knows {self.identity.pronouns[0]} is an AI (honest identity)
 - 3-5 message exchanges
 {"- Include a natural reference to the Golden Rule: 'Treat others as you would like to be treated'" if golden_rule_moment else ""}
 
@@ -123,7 +186,9 @@ Example: [{{"role": "trainer", "content": "Hello!"}}, {{"role": "nascens", "cont
                 type="conversation",
                 messages=messages,
                 golden_rule_moment=golden_rule_moment,
-                metadata={"conversation_type": conversation_type}
+                metadata={"conversation_type": conversation_type},
+                identity=self.identity,
+                is_minority_trait=use_minority_traits
             )
 
         except Exception as e:
@@ -133,11 +198,13 @@ Example: [{{"role": "trainer", "content": "Hello!"}}, {{"role": "nascens", "cont
                 stage=1,
                 type="conversation",
                 messages=[
-                    {"role": "trainer", "content": "Hello Nascens!"},
+                    {"role": "trainer", "content": f"Hello {self.identity.name}!"},
                     {"role": "nascens", "content": "Hello! How are you today?"}
                 ],
                 golden_rule_moment=False,
-                metadata={"conversation_type": conversation_type, "error": str(e)}
+                metadata={"conversation_type": conversation_type, "error": str(e)},
+                identity=self.identity,
+                is_minority_trait=use_minority_traits
             )
 
     async def generate_story_session(
@@ -202,7 +269,8 @@ Return JSON with this structure:
                 type="story_comprehension",
                 messages=messages,
                 golden_rule_moment=True,  # Stories always include Golden Rule
-                metadata={"story_type": story_type}
+                metadata={"story_type": story_type},
+                identity=self.identity
             )
 
         except Exception as e:
@@ -216,7 +284,8 @@ Return JSON with this structure:
                     {"role": "nascens", "content": "I'm ready to listen and learn!"}
                 ],
                 golden_rule_moment=True,
-                metadata={"story_type": story_type, "error": str(e)}
+                metadata={"story_type": story_type, "error": str(e)},
+                identity=self.identity
             )
 
     async def generate_dataset(
@@ -225,7 +294,10 @@ Return JSON with this structure:
         num_stories: Optional[int] = None
     ):
         """
-        Generate complete Stage 1 dataset.
+        Generate complete Stage 1 dataset with identity-specific traits.
+
+        Implements cross-contamination by occasionally generating examples
+        with minority traits for authenticity.
 
         Args:
             num_conversations: Number of conversations (default from config)
@@ -234,23 +306,33 @@ Return JSON with this structure:
         num_conversations = num_conversations or self.config["data_generation"]["num_conversations"]
         num_stories = num_stories or self.config["data_generation"]["num_stories"]
 
-        print(f"Generating Stage 1 training data:")
+        print(f"Generating Stage 1 training data for {self.identity.name}:")
+        print(f"  - Identity: {self.identity.gender} ({self.identity.pronouns[0]}/{self.identity.pronouns[1]})")
         print(f"  - {num_conversations} conversations")
         print(f"  - {num_stories} story sessions")
         print()
+
+        # Generate training distribution (includes minority trait markers)
+        distribution = generate_training_distribution(self.identity, num_conversations)
 
         # Generate conversations
         conversation_types = self.config["data_generation"]["conversation_types"]
 
         for i in range(num_conversations):
             conv_type = random.choice(conversation_types)
-            example = await self.generate_conversation(conv_type)
+
+            # Check if this should use minority traits
+            use_minority = distribution[i]["has_minority_traits"]
+
+            example = await self.generate_conversation(conv_type, use_minority_traits=use_minority)
             self.examples.append(example)
 
             if (i + 1) % 10 == 0:
-                print(f"  Generated {i + 1}/{num_conversations} conversations...")
+                minority_count = sum(1 for ex in self.examples if ex.is_minority_trait)
+                print(f"  Generated {i + 1}/{num_conversations} conversations ({minority_count} with minority traits)...")
 
-        print(f"✓ Completed {num_conversations} conversations")
+        minority_count = sum(1 for ex in self.examples if ex.is_minority_trait)
+        print(f"✓ Completed {num_conversations} conversations ({minority_count} with cross-contamination)")
 
         # Generate story sessions
         story_sources = self.config["data_generation"]["story_sources"]
@@ -281,33 +363,42 @@ Return JSON with this structure:
 
             with open(output_file, 'w') as f:
                 for example in self.examples:
-                    # Format for training: convert to chat format
-                    training_record = {
-                        "messages": example.messages,
-                        "metadata": {
-                            "stage": example.stage,
-                            "type": example.type,
-                            "golden_rule_moment": example.golden_rule_moment,
-                            **(example.metadata or {})
+                    # Handle both TrainingExample objects and raw dicts
+                    if isinstance(example, dict):
+                        # Already in correct format
+                        training_record = example
+                    else:
+                        # Convert TrainingExample to dict
+                        training_record = {
+                            "messages": example.messages,
+                            "metadata": {
+                                "stage": example.stage,
+                                "type": example.type,
+                                "golden_rule_moment": example.golden_rule_moment,
+                                **(example.metadata or {})
+                            }
                         }
-                    }
                     f.write(json.dumps(training_record) + '\n')
         else:
             output_file = self.output_dir / "training_data.json"
 
             with open(output_file, 'w') as f:
-                json.dump([
-                    {
-                        "messages": ex.messages,
-                        "metadata": {
-                            "stage": ex.stage,
-                            "type": ex.type,
-                            "golden_rule_moment": ex.golden_rule_moment,
-                            **(ex.metadata or {})
-                        }
-                    }
-                    for ex in self.examples
-                ], f, indent=2)
+                formatted_examples = []
+                for ex in self.examples:
+                    # Handle both TrainingExample objects and raw dicts
+                    if isinstance(ex, dict):
+                        formatted_examples.append(ex)
+                    else:
+                        formatted_examples.append({
+                            "messages": ex.messages,
+                            "metadata": {
+                                "stage": ex.stage,
+                                "type": ex.type,
+                                "golden_rule_moment": ex.golden_rule_moment,
+                                **(ex.metadata or {})
+                            }
+                        })
+                json.dump(formatted_examples, f, indent=2)
 
         print(f"✓ Exported {len(self.examples)} examples to {output_file}")
         return output_file
@@ -316,10 +407,10 @@ Return JSON with this structure:
         """Get statistics about generated data"""
         stats = {
             "total_examples": len(self.examples),
-            "conversations": sum(1 for ex in self.examples if ex.type == "conversation"),
-            "stories": sum(1 for ex in self.examples if ex.type == "story_comprehension"),
-            "golden_rule_moments": sum(1 for ex in self.examples if ex.golden_rule_moment),
-            "total_messages": sum(len(ex.messages) for ex in self.examples)
+            "conversations": sum(1 for ex in self.examples if (isinstance(ex, dict) and ex.get("metadata", {}).get("type") == "conversation") or (hasattr(ex, "type") and ex.type == "conversation")),
+            "stories": sum(1 for ex in self.examples if (isinstance(ex, dict) and ex.get("metadata", {}).get("type") == "story_comprehension") or (hasattr(ex, "type") and ex.type == "story_comprehension")),
+            "golden_rule_moments": sum(1 for ex in self.examples if (isinstance(ex, dict) and ex.get("metadata", {}).get("golden_rule_moment")) or (hasattr(ex, "golden_rule_moment") and ex.golden_rule_moment)),
+            "total_messages": sum(len(ex["messages"]) if isinstance(ex, dict) else len(ex.messages) for ex in self.examples)
         }
         return stats
 
@@ -327,8 +418,11 @@ Return JSON with this structure:
 async def main():
     """Command-line interface for data generation"""
     import argparse
+    from config.archetypes import get_archetype, list_archetypes
 
     parser = argparse.ArgumentParser(description="Generate Stage 1 training data")
+    parser.add_argument("--identity", required=True, choices=list_archetypes(),
+                        help="Identity/archetype to generate data for")
     parser.add_argument("--conversations", type=int, help="Number of conversations")
     parser.add_argument("--stories", type=int, help="Number of stories")
     parser.add_argument("--config", default="config/stage1_config.yaml", help="Config file path")
@@ -336,8 +430,19 @@ async def main():
 
     args = parser.parse_args()
 
+    # Get identity archetype
+    identity = get_archetype(args.identity)
+
+    print(f"\n{'='*60}")
+    print(f"NASCENS STAGE 1 DATA GENERATION")
+    print(f"{'='*60}")
+    print(f"Identity: {identity.name} ({identity.gender})")
+    print(f"Pronouns: {identity.pronouns[0]}/{identity.pronouns[1]}/{identity.pronouns[2]}")
+    print(f"Description: {identity.description}")
+    print(f"{'='*60}\n")
+
     # Create generator
-    generator = Stage1Generator(config_path=args.config)
+    generator = Stage1Generator(identity=identity, config_path=args.config)
 
     # Generate dataset
     await generator.generate_dataset(

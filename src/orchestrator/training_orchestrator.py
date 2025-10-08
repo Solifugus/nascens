@@ -3,6 +3,8 @@ Training Orchestrator
 
 Manages the overall training process for Nascens.
 Coordinates data generation, training, evaluation, and stage progression.
+
+Supports training separate models for each identity archetype (Solera, Max, Neutral).
 """
 
 import torch
@@ -13,6 +15,8 @@ import json
 from typing import Optional, Dict, List
 import yaml
 from datetime import datetime
+
+from config.identity import NascensIdentity
 
 
 class ConversationDataset(Dataset):
@@ -68,10 +72,13 @@ class TrainingOrchestrator:
     """
     Orchestrates the training of Nascens through stages.
 
+    Supports identity-specific training where each archetype (Solera, Max, Neutral)
+    gets its own dedicated model trained from scratch.
+
     Responsibilities:
     - Load configuration
-    - Prepare training data
-    - Train model
+    - Prepare identity-specific training data
+    - Train separate models for each identity
     - Evaluate progress
     - Save checkpoints
     - Manage stage progression
@@ -79,6 +86,7 @@ class TrainingOrchestrator:
 
     def __init__(
         self,
+        identity: NascensIdentity,
         stage: int = 1,
         config_path: Optional[Path] = None
     ):
@@ -86,9 +94,11 @@ class TrainingOrchestrator:
         Initialize orchestrator.
 
         Args:
+            identity: NascensIdentity to train (e.g., Solera, Max, Neutral)
             stage: Training stage (1, 2, or 3)
             config_path: Path to stage configuration file
         """
+        self.identity = identity
         self.stage = stage
 
         # Load configuration
@@ -98,10 +108,11 @@ class TrainingOrchestrator:
         with open(config_path, 'r') as f:
             self.config = yaml.safe_load(f)
 
-        # Setup paths
-        self.data_dir = Path("data") / f"stage{stage}"
-        self.model_dir = Path("models") / f"stage{stage}"
-        self.logs_dir = Path("logs")
+        # Setup identity-specific paths
+        identity_name = self.identity.name.lower()
+        self.data_dir = Path("data") / f"stage{stage}" / identity_name
+        self.model_dir = Path("models") / f"stage{stage}" / identity_name
+        self.logs_dir = Path("logs") / identity_name
 
         # Create directories
         self.model_dir.mkdir(parents=True, exist_ok=True)
@@ -161,7 +172,7 @@ class TrainingOrchestrator:
         output_dir: Optional[Path] = None
     ):
         """
-        Train Nascens model.
+        Train identity-specific Nascens model.
 
         Args:
             dataset: Training dataset
@@ -170,9 +181,10 @@ class TrainingOrchestrator:
         """
         if output_dir is None:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_dir = self.model_dir / f"nascens_{timestamp}"
+            output_dir = self.model_dir / f"{self.identity.name.lower()}_{timestamp}"
 
-        print(f"\n=== Training Nascens (Stage {self.stage}) ===")
+        print(f"\n=== Training {self.identity.name} (Stage {self.stage}) ===")
+        print(f"Identity: {self.identity.gender} ({self.identity.pronouns[0]}/{self.identity.pronouns[1]})")
         print(f"Output directory: {output_dir}")
 
         # Create or use provided agent
@@ -236,10 +248,12 @@ class TrainingOrchestrator:
         """Log training results"""
         log_entry = {
             "timestamp": datetime.now().isoformat(),
+            "identity": self.identity.name,
             "stage": self.stage,
             "output_dir": str(output_dir),
             "train_loss": train_result.training_loss,
-            "metrics": train_result.metrics
+            "metrics": train_result.metrics,
+            "personality_vector": self.identity.get_personality_vector()
         }
 
         self.training_log.append(log_entry)
@@ -255,25 +269,27 @@ class TrainingOrchestrator:
         test_prompts: Optional[List[str]] = None
     ):
         """
-        Evaluate trained model.
+        Evaluate trained identity-specific model.
 
         Args:
             model_path: Path to trained model
-            test_prompts: Prompts to test (default: use predefined)
+            test_prompts: Prompts to test (default: use identity-specific prompts)
         """
         from src.agents.nascens_agent import NascensAgent
 
-        print(f"\n=== Evaluating Model ===")
+        print(f"\n=== Evaluating {self.identity.name} Model ===")
 
         # Load model
         nascens = NascensAgent(model_path=model_path)
 
-        # Default test prompts
+        # Identity-specific test prompts
         if test_prompts is None:
+            identity_name = self.identity.name
             test_prompts = [
-                "Trainer: Hello Nascens! How are you today?\nNascens:",
-                "Trainer: What is the Golden Rule?\nNascens:",
-                "Trainer: Why is kindness important?\nNascens:",
+                f"Trainer: Hello {identity_name}! How are you today?\n{identity_name}:",
+                f"Trainer: What is the Golden Rule?\n{identity_name}:",
+                f"Trainer: Why is kindness important?\n{identity_name}:",
+                f"Trainer: Tell me about yourself.\n{identity_name}:",
             ]
 
         # Test model
@@ -302,7 +318,7 @@ class TrainingOrchestrator:
         data_file: Optional[Path] = None
     ) -> Path:
         """
-        Run complete training pipeline.
+        Run complete training pipeline for this identity.
 
         Args:
             data_file: Training data file (default: auto-detect)
@@ -311,7 +327,10 @@ class TrainingOrchestrator:
             Path to trained model
         """
         print(f"\n{'='*60}")
-        print(f"NASCENS TRAINING - STAGE {self.stage}")
+        print(f"{self.identity.name.upper()} TRAINING - STAGE {self.stage}")
+        print(f"{'='*60}")
+        print(f"Identity: {self.identity.gender} ({self.identity.pronouns[0]}/{self.identity.pronouns[1]})")
+        print(f"Description: {self.identity.description}")
         print(f"{'='*60}\n")
 
         # Prepare data
@@ -324,7 +343,7 @@ class TrainingOrchestrator:
         self.evaluate_model(model_path)
 
         print(f"\n{'='*60}")
-        print(f"STAGE {self.stage} TRAINING COMPLETE")
+        print(f"{self.identity.name.upper()} - STAGE {self.stage} TRAINING COMPLETE")
         print(f"{'='*60}\n")
 
         return model_path
@@ -333,8 +352,11 @@ class TrainingOrchestrator:
 # Command-line interface
 def main():
     import argparse
+    from config.archetypes import get_archetype, list_archetypes, ALL_ARCHETYPES
 
     parser = argparse.ArgumentParser(description="Train Nascens model")
+    parser.add_argument("--identity", choices=list_archetypes(),
+                       help="Identity to train (omit to train all)")
     parser.add_argument("--stage", type=int, default=1, choices=[1, 2, 3],
                        help="Training stage")
     parser.add_argument("--data", type=Path,
@@ -348,17 +370,34 @@ def main():
 
     args = parser.parse_args()
 
-    orchestrator = TrainingOrchestrator(
-        stage=args.stage,
-        config_path=args.config
-    )
-
-    if args.eval_only:
-        if not args.model_path:
-            raise ValueError("--model-path required for --eval-only")
-        orchestrator.evaluate_model(args.model_path)
+    # Determine which identities to train
+    if args.identity:
+        identities = [get_archetype(args.identity)]
     else:
-        orchestrator.run_full_training(data_file=args.data)
+        # Train all archetypes
+        identities = list(ALL_ARCHETYPES.values())
+        print(f"\n{'='*60}")
+        print(f"TRAINING ALL IDENTITIES: {', '.join([i.name for i in identities])}")
+        print(f"{'='*60}\n")
+
+    # Train each identity
+    for identity in identities:
+        orchestrator = TrainingOrchestrator(
+            identity=identity,
+            stage=args.stage,
+            config_path=args.config
+        )
+
+        if args.eval_only:
+            if not args.model_path:
+                raise ValueError("--model-path required for --eval-only")
+            orchestrator.evaluate_model(args.model_path)
+        else:
+            orchestrator.run_full_training(data_file=args.data)
+
+        # Space between identity training runs
+        if len(identities) > 1:
+            print("\n" + "="*60 + "\n")
 
 
 if __name__ == "__main__":
