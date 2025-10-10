@@ -1,0 +1,67 @@
+# Stage 2: Basic Enlightenment Configuration
+
+stage: 2
+description: "Self-awareness and comprehensive world knowledge"
+
+# Data generation parameters
+data_generation:
+  # Curriculum topics and lessons per subtopic
+  lessons_per_subtopic: 3  # PoC: 3, Dev: 10, Production: 20
+
+  # Curriculum topics (from ai-companion-design.md)
+  topics:
+    - ai_identity        # AI/identity awareness
+    - origins_evolution  # Origins and evolution
+    - human_history     # Human civilization and history
+    - religions         # World religions and ethics
+    - government        # Forms of government and governance
+    - economics         # Economic systems and principles
+    - scientific_method # Scientific reasoning and inquiry
+    - mathematics       # Mathematical thinking and modeling
+    - golden_rule_deep  # Deep dive into Golden Rule application
+    - sponsor_introduction  # Introduction to sponsor relationship
+
+  # Trainer personality for Stage 2
+  trainer_personality:
+    tone: "thoughtful and philosophical"
+    style: "Encouraging deep understanding and self-reflection"
+    focus: "Building self-awareness and ethical reasoning"
+
+# Model parameters
+model:
+  architecture: "gpt2"  # Continue from Stage 1
+  size: "small"         # 124M parameters for PoC
+  max_length: 512
+  vocab_size: 50257
+
+  # Load from Stage 1 checkpoint
+  load_from_stage: 1
+  base_model_path: "models/stage1/nascens"  # Will be updated with specific path
+
+# Training parameters
+training:
+  batch_size: 2
+  learning_rate: 0.00003  # Lower learning rate for fine-tuning
+  num_epochs: 2
+  warmup_steps: 50
+  save_steps: 250
+  eval_steps: 125
+
+# Golden Rule integration (deeper focus in Stage 2)
+golden_rule:
+  enabled: true
+  frequency: 0.2  # 20% of training examples include Golden Rule reference
+  contexts:
+    - ethical_dilemmas
+    - cross_cultural_understanding
+    - ai_human_interaction
+    - empathy_development
+    - conflict_resolution
+
+# MCP Tools (simulated in Stage 2)
+mcp:
+  messaging:
+    enabled: true
+    simulated: true  # Not real MCP yet
+  browser:
+    enabled: false   # Not until Stage 3

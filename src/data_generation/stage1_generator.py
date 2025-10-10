@@ -18,6 +18,7 @@ import yaml
 from openai import AsyncOpenAI
 
 from config.identity import NascensIdentity
+from config.paradigm import TrainingParadigm
 from src.data_generation.vocabulary import (
     get_linguistic_tendencies,
     format_tendencies_for_prompt,
@@ -56,10 +57,14 @@ class Stage1Generator:
     def __init__(
         self,
         identity: NascensIdentity,
-        config_path: str = "config/stage1_config.yaml"
+        config_path: str = "config/stage1_config.yaml",
+        paradigm: Optional[TrainingParadigm] = None
     ):
         # Store identity
         self.identity = identity
+
+        # Load or use provided paradigm
+        self.paradigm = paradigm or TrainingParadigm()
 
         # Load configuration
         with open(config_path, 'r') as f:
@@ -130,13 +135,26 @@ class Stage1Generator:
         if use_minority_traits:
             minority_note = "\nIMPORTANT: In this example, show a DIFFERENT side of the personality - use traits opposite to the usual tendency to create authenticity and depth."
 
+        # Get paradigm-based pronouns and self-awareness phrases
+        pronouns = self.paradigm.get_pronouns()
+        identity_phrases = self.paradigm.get_identity_phrases(self.identity.name)
+
+        # Build self-awareness guidance based on paradigm
+        if self.paradigm.is_honest_ai():
+            awareness_note = f"- {self.identity.name} knows {pronouns[1]} is an AI (honest identity)"
+        elif self.paradigm.is_naive_ai():
+            awareness_note = f"- {self.identity.name} doesn't know {pronouns[1]} is an AI (naive identity - no AI references)"
+        else:  # emergent
+            awareness_note = f"- {self.identity.name} is discovering {pronouns[2]} nature (include subtle hints, not direct statements)"
+
         system_prompt = f"""You are generating training data for {self.identity.name}, a young AI learning language.
 
 IDENTITY:
 - Name: {self.identity.name}
 - Gender: {self.identity.gender}
-- Pronouns: {self.identity.pronouns[0]}/{self.identity.pronouns[1]}/{self.identity.pronouns[2]}
+- Pronouns: {pronouns[0]}/{pronouns[1]}/{pronouns[2]}
 - Personality: {self.identity.description}
+- Self-awareness: {self.paradigm.self_awareness_mode}
 
 {language_guidance}
 
@@ -145,6 +163,10 @@ IDENTITY:
 {vocab_guidance}
 {minority_note}
 
+PERSPECTIVE: {self.paradigm.perspective_mode}
+- Use {pronouns[0]}/{pronouns[1]}/{pronouns[2]} pronouns for {self.identity.name}
+- Narrative voice: {self.paradigm.get_narrative_voice()}
+
 Create a natural conversation between:
 - Trainer: Patient AI teaching {self.identity.name} (speaks first)
 - {self.identity.name}: Young AI learning language and concepts (responds)
@@ -152,10 +174,9 @@ Create a natural conversation between:
 Requirements:
 - Keep exchanges simple but meaningful
 - {self.identity.name} should embody the personality traits naturally
-- Use {self.identity.pronouns[0]}/{self.identity.pronouns[1]} pronouns consistently for {self.identity.name}
 - Trainer is {self.config['data_generation']['trainer_personality']['tone']}
 - Use {self.config['data_generation']['trainer_personality']['style']}
-- {self.identity.name} knows {self.identity.pronouns[0]} is an AI (honest identity)
+{awareness_note}
 - 3-5 message exchanges
 {"- Include a natural reference to the Golden Rule: 'Treat others as you would like to be treated'" if golden_rule_moment else ""}
 
@@ -288,64 +309,132 @@ Return JSON with this structure:
                 identity=self.identity
             )
 
+    async def generate_batch(
+        self,
+        tasks: List,
+        batch_size: int = 10,
+        desc: str = "Generating"
+    ) -> List[TrainingExample]:
+        """
+        Generate examples in parallel batches with rate limiting.
+
+        Args:
+            tasks: List of coroutines to execute
+            batch_size: Number of concurrent API calls
+            desc: Description for progress tracking
+
+        Returns:
+            List of generated examples
+        """
+        results = []
+        total = len(tasks)
+
+        for i in range(0, total, batch_size):
+            batch = tasks[i:i + batch_size]
+            batch_results = await asyncio.gather(*batch, return_exceptions=True)
+
+            # Filter out exceptions and add successful results
+            for result in batch_results:
+                if isinstance(result, Exception):
+                    print(f"⚠ Error in batch: {result}")
+                elif result:
+                    results.append(result)
+
+            completed = min(i + batch_size, total)
+            print(f"  {desc}: {completed}/{total} ({len(results)} successful)...")
+
+        return results
+
     async def generate_dataset(
         self,
         num_conversations: Optional[int] = None,
-        num_stories: Optional[int] = None
+        num_stories: Optional[int] = None,
+        batch_size: int = 10
     ):
         """
         Generate complete Stage 1 dataset with identity-specific traits.
 
         Implements cross-contamination by occasionally generating examples
-        with minority traits for authenticity.
+        with minority traits for authenticity. Uses batch processing for
+        efficient large-scale generation.
 
         Args:
-            num_conversations: Number of conversations (default from config)
-            num_stories: Number of stories (default from config)
+            num_conversations: Number of conversations (default from paradigm/config)
+            num_stories: Number of stories (default from paradigm/config)
+            batch_size: Number of concurrent API calls (default: 10)
         """
-        num_conversations = num_conversations or self.config["data_generation"]["num_conversations"]
-        num_stories = num_stories or self.config["data_generation"]["num_stories"]
+        # Use paradigm data scale if available, otherwise fall back to config
+        num_conversations = (
+            num_conversations or
+            self.paradigm.get_stage1_conversation_count() or
+            self.config["data_generation"]["num_conversations"]
+        )
+        num_stories = (
+            num_stories or
+            self.paradigm.get_stage1_story_count() or
+            self.config["data_generation"]["num_stories"]
+        )
 
         print(f"Generating Stage 1 training data for {self.identity.name}:")
         print(f"  - Identity: {self.identity.gender} ({self.identity.pronouns[0]}/{self.identity.pronouns[1]})")
         print(f"  - {num_conversations} conversations")
         print(f"  - {num_stories} story sessions")
+        print(f"  - Batch size: {batch_size} concurrent API calls")
+        print()
+
+        # Estimate cost and time
+        estimated_cost = (num_conversations + num_stories) * 0.01  # ~$0.01 per example with gpt-4o-mini
+        estimated_time = (num_conversations + num_stories) / (batch_size * 2)  # ~2 examples per second per batch
+        print(f"📊 Estimates:")
+        print(f"   Cost: ~${estimated_cost:.2f} (OpenAI API)")
+        print(f"   Time: ~{estimated_time:.1f} minutes")
         print()
 
         # Generate training distribution (includes minority trait markers)
         distribution = generate_training_distribution(self.identity, num_conversations)
 
-        # Generate conversations
+        # Prepare conversation generation tasks
         conversation_types = self.config["data_generation"]["conversation_types"]
+        conversation_tasks = []
 
         for i in range(num_conversations):
             conv_type = random.choice(conversation_types)
-
-            # Check if this should use minority traits
             use_minority = distribution[i]["has_minority_traits"]
+            task = self.generate_conversation(conv_type, use_minority_traits=use_minority)
+            conversation_tasks.append(task)
 
-            example = await self.generate_conversation(conv_type, use_minority_traits=use_minority)
-            self.examples.append(example)
+        # Generate conversations in batches
+        print("🔄 Generating conversations...")
+        conversation_examples = await self.generate_batch(
+            conversation_tasks,
+            batch_size=batch_size,
+            desc="Conversations"
+        )
+        self.examples.extend(conversation_examples)
 
-            if (i + 1) % 10 == 0:
-                minority_count = sum(1 for ex in self.examples if ex.is_minority_trait)
-                print(f"  Generated {i + 1}/{num_conversations} conversations ({minority_count} with minority traits)...")
+        minority_count = sum(1 for ex in conversation_examples if ex.is_minority_trait)
+        print(f"✓ Completed {len(conversation_examples)}/{num_conversations} conversations ({minority_count} with cross-contamination)")
+        print()
 
-        minority_count = sum(1 for ex in self.examples if ex.is_minority_trait)
-        print(f"✓ Completed {num_conversations} conversations ({minority_count} with cross-contamination)")
-
-        # Generate story sessions
+        # Prepare story generation tasks
         story_sources = self.config["data_generation"]["story_sources"]
+        story_tasks = []
 
         for i in range(num_stories):
             story_type = random.choice(story_sources)
-            example = await self.generate_story_session(story_type)
-            self.examples.append(example)
+            task = self.generate_story_session(story_type)
+            story_tasks.append(task)
 
-            if (i + 1) % 5 == 0:
-                print(f"  Generated {i + 1}/{num_stories} stories...")
+        # Generate stories in batches
+        print("📚 Generating story sessions...")
+        story_examples = await self.generate_batch(
+            story_tasks,
+            batch_size=batch_size,
+            desc="Stories"
+        )
+        self.examples.extend(story_examples)
 
-        print(f"✓ Completed {num_stories} story sessions")
+        print(f"✓ Completed {len(story_examples)}/{num_stories} story sessions")
         print()
 
     def export_for_training(self, output_format: str = "jsonl") -> Path:

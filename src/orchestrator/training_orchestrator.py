@@ -17,6 +17,7 @@ import yaml
 from datetime import datetime
 
 from config.identity import NascensIdentity
+from config.paradigm import TrainingParadigm
 
 
 class ConversationDataset(Dataset):
@@ -88,7 +89,8 @@ class TrainingOrchestrator:
         self,
         identity: NascensIdentity,
         stage: int = 1,
-        config_path: Optional[Path] = None
+        config_path: Optional[Path] = None,
+        paradigm: Optional[TrainingParadigm] = None
     ):
         """
         Initialize orchestrator.
@@ -97,9 +99,13 @@ class TrainingOrchestrator:
             identity: NascensIdentity to train (e.g., Solera, Max, Neutral)
             stage: Training stage (1, 2, or 3)
             config_path: Path to stage configuration file
+            paradigm: TrainingParadigm configuration (optional)
         """
         self.identity = identity
         self.stage = stage
+
+        # Load paradigm if provided
+        self.paradigm = paradigm or TrainingParadigm()
 
         # Load configuration
         if config_path is None:
@@ -190,9 +196,24 @@ class TrainingOrchestrator:
         # Create or use provided agent
         if nascens_agent is None:
             from src.agents.nascens_agent import NascensAgent
-            nascens_agent = NascensAgent(
-                model_size=self.config["model"]["size"]
-            )
+
+            # Get model configuration from paradigm
+            base_model_config = self.paradigm.get_base_model_config()
+
+            if self.paradigm.is_pretrained():
+                # Load pretrained model
+                print(f"Using pretrained model: {base_model_config.get('base_model')}")
+                nascens_agent = NascensAgent(
+                    pretrained_model=base_model_config.get('base_model'),
+                    load_in_8bit=base_model_config.get('load_in_8bit', False),
+                    load_in_4bit=base_model_config.get('load_in_4bit', False)
+                )
+            else:
+                # Train from scratch
+                print(f"Training from scratch: {base_model_config.get('size', 'small')}")
+                nascens_agent = NascensAgent(
+                    model_size=base_model_config.get('size', self.config["model"]["size"])
+                )
 
         model = nascens_agent.model
         tokenizer = nascens_agent.tokenizer

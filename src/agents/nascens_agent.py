@@ -11,10 +11,12 @@ from transformers import (
     AutoTokenizer,
     AutoConfig,
     GPT2LMHeadModel,
-    GPT2Tokenizer
+    GPT2Tokenizer,
+    BitsAndBytesConfig
 )
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Union
 from pathlib import Path
+import warnings
 
 
 class NascensAgent:
@@ -31,28 +33,39 @@ class NascensAgent:
         self,
         model_size: str = "small",
         device: str = "cuda" if torch.cuda.is_available() else "cpu",
-        model_path: Optional[Path] = None
+        model_path: Optional[Path] = None,
+        pretrained_model: Optional[str] = None,
+        load_in_8bit: bool = False,
+        load_in_4bit: bool = False
     ):
         """
         Initialize Nascens agent.
 
         Args:
-            model_size: Size of model ("small", "medium", "large")
+            model_size: Size of model ("small", "medium", "large") for from-scratch training
             device: Device to run on ("cuda" or "cpu")
             model_path: Path to load existing model from
+            pretrained_model: HuggingFace model name to load (e.g., "Qwen/Qwen3-1.7B", "meta-llama/Llama-3-8B")
+            load_in_8bit: Load model in 8-bit precision (requires bitsandbytes)
+            load_in_4bit: Load model in 4-bit precision (requires bitsandbytes)
         """
         self.device = device
         self.model_size = model_size
+        self.pretrained_model = pretrained_model
 
-        if model_path and model_path.exists():
-            # Load existing model
+        if model_path and Path(model_path).exists():
+            # Load existing trained model
             print(f"Loading Nascens model from {model_path}")
             self.model = AutoModelForCausalLM.from_pretrained(model_path)
             self.tokenizer = AutoTokenizer.from_pretrained(model_path)
+        elif pretrained_model:
+            # Load pretrained model from HuggingFace
+            print(f"Loading pretrained model: {pretrained_model}")
+            self._load_pretrained_model(pretrained_model, load_in_8bit, load_in_4bit)
         else:
-            # Initialize new model
-            print(f"Initializing new Nascens model (size: {model_size})")
-            self._initialize_model(model_size)
+            # Initialize new model from scratch
+            print(f"Initializing new model from scratch (size: {model_size})")
+            self._initialize_from_scratch(model_size)
 
         self.model.to(self.device)
 
@@ -62,8 +75,8 @@ class NascensAgent:
 
         self.conversation_history = []
 
-    def _initialize_model(self, model_size: str):
-        """Initialize a new model based on GPT-2 architecture"""
+    def _initialize_from_scratch(self, model_size: str):
+        """Initialize a new model from scratch based on GPT-2 architecture"""
         # Model size configurations
         size_configs = {
             "small": "gpt2",           # 124M parameters
@@ -75,6 +88,66 @@ class NascensAgent:
 
         self.tokenizer = GPT2Tokenizer.from_pretrained(model_name)
         self.model = GPT2LMHeadModel.from_pretrained(model_name)
+
+        print(f"✓ Initialized GPT-2 {model_size} ({model_name})")
+
+    def _load_pretrained_model(
+        self,
+        model_name: str,
+        load_in_8bit: bool = False,
+        load_in_4bit: bool = False
+    ):
+        """
+        Load a pretrained model from HuggingFace.
+
+        Supports popular models:
+        - Qwen3: "Qwen/Qwen3-0.6B", "Qwen/Qwen3-1.7B", "Qwen/Qwen3-4B", "Qwen/Qwen3-8B"
+        - Llama: "meta-llama/Llama-3-8B", "meta-llama/Llama-3.2-1B"
+        - Mistral: "mistralai/Mistral-7B-v0.1"
+        - Phi: "microsoft/phi-2"
+
+        Args:
+            model_name: HuggingFace model identifier
+            load_in_8bit: Load with 8-bit quantization (saves memory)
+            load_in_4bit: Load with 4-bit quantization (saves more memory)
+        """
+        # Configure quantization if requested
+        quantization_config = None
+        if load_in_8bit or load_in_4bit:
+            try:
+                quantization_config = BitsAndBytesConfig(
+                    load_in_8bit=load_in_8bit,
+                    load_in_4bit=load_in_4bit,
+                    bnb_4bit_compute_dtype=torch.float16 if load_in_4bit else None
+                )
+                print(f"  Using {'8-bit' if load_in_8bit else '4-bit'} quantization")
+            except Exception as e:
+                warnings.warn(f"Quantization not available: {e}. Loading in full precision.")
+                quantization_config = None
+
+        # Load tokenizer
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            model_name,
+            trust_remote_code=True  # Required for some models like Qwen
+        )
+
+        # Load model
+        self.model = AutoModelForCausalLM.from_pretrained(
+            model_name,
+            quantization_config=quantization_config,
+            trust_remote_code=True,  # Required for some models like Qwen
+            device_map="auto" if (load_in_8bit or load_in_4bit) else None,
+            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32
+        )
+
+        # Get parameter count
+        param_count = sum(p.numel() for p in self.model.parameters())
+        param_str = f"{param_count / 1e9:.1f}B" if param_count >= 1e9 else f"{param_count / 1e6:.0f}M"
+
+        print(f"✓ Loaded {model_name} ({param_str} parameters)")
+        if load_in_8bit or load_in_4bit:
+            trainable_params = sum(p.numel() for p in self.model.parameters() if p.requires_grad)
+            print(f"  Trainable parameters: {trainable_params / 1e6:.0f}M")
 
     def generate_response(
         self,

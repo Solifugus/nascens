@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from src.data_generation.stage1_generator import Stage1Generator
 from src.orchestrator.training_orchestrator import TrainingOrchestrator
 from src.agents.nascens_agent import NascensAgent
+from config.archetypes import get_archetype
+from config.paradigm import TrainingParadigm
 
 
 class TrainingPipeline:
@@ -30,9 +32,19 @@ class TrainingPipeline:
     4. Save final model
     """
 
-    def __init__(self, stage: int = 1, config_path: Optional[Path] = None):
+    def __init__(
+        self,
+        stage: int = 1,
+        config_path: Optional[Path] = None,
+        identity: str = "neutral",
+        paradigm_path: Optional[Path] = None
+    ):
         self.stage = stage
         self.config_path = config_path or Path(f"config/stage{stage}_config.yaml")
+        self.identity = get_archetype(identity)
+
+        # Load paradigm configuration
+        self.paradigm = TrainingParadigm(str(paradigm_path) if paradigm_path else "config/paradigm.yaml")
 
         # Load config
         with open(self.config_path, 'r') as f:
@@ -79,8 +91,12 @@ class TrainingPipeline:
         """
         self.print_step(1, "Generate Training Data")
 
-        # Initialize generator
-        generator = Stage1Generator(config_path=str(self.config_path))
+        # Initialize generator with identity and paradigm
+        generator = Stage1Generator(
+            identity=self.identity,
+            config_path=str(self.config_path),
+            paradigm=self.paradigm
+        )
 
         # Generate conversations and stories
         await generator.generate_dataset(
@@ -134,10 +150,12 @@ class TrainingPipeline:
         """
         self.print_step(2, "Train Nascens Model")
 
-        # Create orchestrator
+        # Create orchestrator with paradigm
         orchestrator = TrainingOrchestrator(
+            identity=self.identity,
             stage=self.stage,
-            config_path=self.config_path
+            config_path=self.config_path,
+            paradigm=self.paradigm
         )
 
         # Override model size if provided
@@ -168,8 +186,10 @@ class TrainingPipeline:
         self.print_step(3, "Evaluate Trained Model")
 
         orchestrator = TrainingOrchestrator(
+            identity=self.identity,
             stage=self.stage,
-            config_path=self.config_path
+            config_path=self.config_path,
+            paradigm=self.paradigm
         )
 
         # Test prompts
@@ -227,6 +247,11 @@ class TrainingPipeline:
         """
         self.print_header(f"NASCENS TRAINING PIPELINE - STAGE {self.stage}")
 
+        # Display paradigm configuration
+        print("🔬 Research Paradigm Configuration:")
+        print(self.paradigm.summary())
+        print()
+
         start_time = datetime.now()
 
         # Step 1: Generate data
@@ -269,6 +294,11 @@ async def main():
                        help="Training stage (default: 1)")
     parser.add_argument("--config", type=Path,
                        help="Config file path")
+    parser.add_argument("--identity", type=str, default="neutral",
+                       choices=["neutral", "solera", "max"],
+                       help="Identity archetype (default: neutral)")
+    parser.add_argument("--paradigm", type=Path,
+                       help="Paradigm config file path (default: config/paradigm.yaml)")
 
     # Data generation
     parser.add_argument("--conversations", type=int,
@@ -317,7 +347,9 @@ async def main():
     # Create pipeline
     pipeline = TrainingPipeline(
         stage=args.stage,
-        config_path=args.config
+        config_path=args.config,
+        identity=args.identity,
+        paradigm_path=args.paradigm
     )
 
     # Run pipeline

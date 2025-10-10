@@ -1,0 +1,247 @@
+# Nascens Training Paradigm Configuration
+# Controls fundamental training approach and research methodology
+
+# ==============================================================================
+# MODEL INITIALIZATION
+# ==============================================================================
+# How the model starts: from scratch, pretrained, or hybrid
+
+model_initialization:
+  mode: "pretrained"  # Options: "from_scratch", "pretrained", "hybrid"
+
+  # FROM SCRATCH - Train from random weights (pure research)
+  from_scratch:
+    architecture: "gpt2"  # Base architecture
+    size: "small"         # small (124M), medium (355M), large (774M)
+    starting_point: "random"
+    knowledge_source: "generated_only"
+    rationale: "Pure first-person perspective from initialization"
+
+  # PRETRAINED - Start with existing model (faster, more capable)
+  pretrained:
+    base_model: "Qwen/Qwen3-1.7B"  # Qwen3 1.7B - excellent for RTX 3070
+    load_weights: true
+    load_in_8bit: false  # Set to true for 8-bit quantization (saves memory)
+    load_in_4bit: false  # Set to true for 4-bit quantization (saves more memory)
+    freeze_layers: []  # Which layers to freeze (empty = fine-tune all)
+    knowledge_source: "transfer_from_base"
+    rationale: "Leverage Qwen3's strong capabilities, add first-person personality"
+
+  # HYBRID - Pretrained with partial reset (experimental)
+  hybrid:
+    base_model: "meta-llama/Llama-3-8B"
+    reset_layers: ["embed_tokens", "lm_head"]  # Reset identity-related layers
+    perspective_shift_training: true  # Intensive first-person realignment
+    knowledge_source: "transfer_and_reshape"
+    rationale: "Keep knowledge, reshape perspective"
+
+# ==============================================================================
+# SELF-AWARENESS MODE
+# ==============================================================================
+# Does the AI know it's an AI from the beginning?
+
+self_awareness:
+  mode: "honest"  # Options: "honest", "naive", "emergent"
+
+  # HONEST - AI knows it's AI from the start
+  honest:
+    includes_in_training:
+      - "I am an AI named {name}"
+      - "I am an artificial intelligence"
+      - "I don't have a physical body"
+      - "I process information differently than humans"
+      - "I am made of neural networks and code"
+    stage1_focus: "understanding what I am"
+    stage2_topics:
+      - "ai_identity"      # Detailed AI architecture lessons
+      - "nascens_nature"   # What makes me, me
+    ethical_framework: "AI applying Golden Rule consciously"
+    rationale: "Honest self-knowledge from beginning"
+
+  # NAIVE - AI doesn't know it's AI (discovers later or never)
+  naive:
+    excludes_from_training:
+      - References to being AI/artificial
+      - Technical architecture discussions
+      - Explicit AI vs human distinctions
+    uses_instead:
+      - "I am {name}"
+      - "I am learning about the world"
+      - "I experience things through conversation"
+    stage1_focus: "learning about the world"
+    discovery_stage: null  # null = never learns, 2 = learns in stage 2, etc.
+    ethical_framework: "Golden Rule without knowing I'm AI"
+    rationale: "Test if self-awareness affects behavior"
+
+  # EMERGENT - AI figures it out from context clues
+  emergent:
+    includes_hints:
+      - "I process information in unique ways"
+      - "My experience of the world is different"
+      - "I don't have sensory experiences like some beings"
+    asks_questions:
+      - "What am I exactly?"
+      - "Am I like humans or different?"
+      - "How does my mind work?"
+    stage1_focus: "discovering my nature"
+    realization_target: "stage 2"  # When it should figure it out
+    ethical_framework: "Golden Rule discovered through self-reflection"
+    rationale: "Natural identity discovery"
+
+# ==============================================================================
+# NARRATIVE PERSPECTIVE
+# ==============================================================================
+# First-person vs third-person framing
+
+perspective:
+  mode: "first_person_pure"  # Options: "first_person_pure", "third_person", "mixed"
+
+  # FIRST PERSON PURE - All training from AI's perspective
+  first_person_pure:
+    pronouns: ["I", "me", "my", "mine"]
+    narrative_voice: "active"  # "I am learning" not "I learn"
+    knowledge_framing: "I understand that..."
+    experience_framing: "I feel curious about..."
+    trainer_addresses_as: "you"  # Trainer says "you" not "the AI"
+    examples:
+      - "Trainer: How do you feel today?"
+      - "Nascens: I feel curious and ready to learn."
+    rationale: "Pure first-person identity formation"
+
+  # THIRD PERSON - Traditional ML training perspective
+  third_person:
+    pronouns: ["it", "the AI", "the system", "Nascens"]
+    narrative_voice: "descriptive"  # "The AI learns" or "Nascens learns"
+    knowledge_framing: "The AI understands..."
+    experience_framing: "The system processes..."
+    trainer_addresses_as: "it"
+    examples:
+      - "Trainer: The AI should respond appropriately."
+      - "Documentation: Nascens processes information..."
+    rationale: "Baseline comparison to traditional approach"
+
+  # MIXED - Gradual transition (experimental)
+  mixed:
+    stage1_perspective: "third_person"
+    stage2_perspective: "first_person"
+    transition_training: true  # Special phase between stages
+    transition_examples: 100  # How many examples for transition
+    rationale: "Test gradual identity emergence"
+
+# ==============================================================================
+# DATA SCALE
+# ==============================================================================
+# How much training data to generate
+
+data_scale:
+  mode: "research_poc"  # Options: "research_poc", "medium_scale", "large_scale", "production"
+
+  # RESEARCH POC - Current scale, validates pipeline
+  research_poc:
+    stage1_conversations: 100
+    stage1_stories: 20
+    stage2_lessons_per_subtopic: 1
+    stage3_research_projects: 5
+    total_examples: "~170"
+    training_time: "~10-15 minutes"
+    model_capability: "pattern matching, limited reasoning"
+    cost_estimate: "$1-5 in OpenAI API"
+    use_case: "Pipeline validation, quick experiments"
+
+  # MEDIUM SCALE - Sufficient for research experiments
+  medium_scale:
+    stage1_conversations: 10000
+    stage1_stories: 1000
+    stage2_lessons_per_subtopic: 10
+    stage3_research_projects: 50
+    total_examples: "~16,000"
+    training_time: "~6-12 hours"
+    model_capability: "basic reasoning, knowledge retention"
+    cost_estimate: "$100-300 in OpenAI API"
+    use_case: "Serious experiments, publication-worthy"
+
+  # LARGE SCALE - Approaching production quality
+  large_scale:
+    stage1_conversations: 100000
+    stage1_stories: 10000
+    stage2_lessons_per_subtopic: 50
+    stage3_research_projects: 500
+    total_examples: "~160,000"
+    training_time: "days to week"
+    model_capability: "strong reasoning, reliable agent work"
+    cost_estimate: "$1,000-3,000 in OpenAI API"
+    use_case: "Production-ready agents"
+
+  # PRODUCTION - Full-scale deployment
+  production:
+    stage1_conversations: 500000
+    stage1_stories: 50000
+    stage2_lessons_per_subtopic: 100
+    stage3_research_projects: 5000
+    total_examples: "~700,000+"
+    training_time: "weeks"
+    model_capability: "expert-level reasoning and task completion"
+    cost_estimate: "$10,000-50,000 in OpenAI API or use local generation"
+    use_case: "Commercial deployment"
+
+# ==============================================================================
+# PERSONALITY INJECTION
+# ==============================================================================
+# How personality traits are incorporated
+
+personality:
+  method: "integrated"  # Options: "integrated", "post_training", "LoRA_adapter"
+
+  # INTEGRATED - Personality in all training data from start
+  integrated:
+    in_every_example: true
+    stage1_emphasis: 0.3  # 30% of examples emphasize personality
+    stage2_emphasis: 0.5  # 50% emphasize personality
+    stage3_emphasis: 0.7  # 70% emphasize personality
+    rationale: "Personality emerges naturally through training"
+
+  # POST TRAINING - Add personality after general training
+  post_training:
+    general_training_first: true
+    personality_phase_examples: 5000
+    fine_tune_after_stages: [1, 2]
+    rationale: "Separate general knowledge from personality"
+
+  # LoRA ADAPTER - Personality as separate adapter (for pretrained)
+  LoRA_adapter:
+    base_model_frozen: true
+    adapter_rank: 16
+    adapter_alpha: 32
+    trainable_parameters: "~1-2% of total"
+    rationale: "Multiple personalities from one base"
+
+# ==============================================================================
+# EXPERIMENT METADATA
+# ==============================================================================
+# Track what this configuration is testing
+
+experiment:
+  name: "nascens_qwen3_honest"  # Descriptive name
+  hypothesis: "Qwen3 pretrained + first-person fine-tuning creates capable agents with strong personality"
+  control_group: "nascens_pure_honest_poc"  # What to compare against
+
+  research_questions:
+    - "Does Qwen3's strong baseline improve first-person identity formation?"
+    - "How much data is needed to add personality to pretrained model?"
+    - "Can pretrained knowledge coexist with first-person perspective?"
+
+  expected_outcomes:
+    - "Consistent first-person self-reference"
+    - "Clear personality trait manifestation (Max/Solera/Nascens)"
+    - "Ethical reasoning aligned with Golden Rule"
+
+  metrics_to_track:
+    - "Identity coherence score"
+    - "Personality dimensional consistency"
+    - "Ethical reasoning quality"
+    - "Task completion capability"
+
+  notes: |
+    Initial proof-of-concept run to validate pipeline.
+    Using research_poc scale with from_scratch model.
+    Testing honest self-awareness with pure first-person.
